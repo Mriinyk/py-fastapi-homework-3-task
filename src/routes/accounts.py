@@ -183,7 +183,7 @@ async def complete_password_reset(
         )
 
     try:
-        user._hashed_password = hash_password(reset_data.password)
+        user.hashed_password = hash_password(reset_data.password)
         await db.delete(token_record)
         await db.commit()
         return {"message": "Password reset successfully."}
