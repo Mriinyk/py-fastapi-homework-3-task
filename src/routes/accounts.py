@@ -19,6 +19,7 @@ from database import (
 )
 from exceptions import BaseSecurityError, TokenExpiredError, InvalidTokenError
 from security.interfaces import JWTAuthManagerInterface
+from security.passwords import hash_password
 from schemas.accounts import (
     UserRegistrationRequestSchema,
     UserActivationRequestSchema,
@@ -39,17 +40,21 @@ async def register_user(
     user_data: UserRegistrationRequestSchema,
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    result = await db.execute(select(UserModel).where(UserModel.email == str(user_data.email)))
-    if result.scalars().first() is not None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"A user with this email {user_data.email} already exists.",
-        )
-
-    result = await db.execute(select(UserGroupModel).where(UserGroupModel.name == UserGroupEnum.USER))
-    user_group = result.scalars().first()
-
     try:
+        result = await db.execute(select(UserModel).where(UserModel.email == str(user_data.email)))
+        if result.scalars().first() is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f"A user with this email {user_data.email} already exists.",
+            )
+
+        result = await db.execute(
+            select(UserGroupModel).where(UserGroupModel.name == UserGroupEnum.USER)
+        )
+        user_group = result.scalars().first()
+        if user_group is None:
+            raise RuntimeError("Default user group is missing.")
+
         user = UserModel.create(
             email=str(user_data.email),
             raw_password=user_data.password,
@@ -61,7 +66,9 @@ async def register_user(
         await db.commit()
         await db.refresh(user)
         return {"id": cast(int, user.id), "email": user.email}
-    except SQLAlchemyError:
+    except HTTPException:
+        raise
+    except Exception:
         await db.rollback()
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -176,7 +183,7 @@ async def complete_password_reset(
         )
 
     try:
-        user.password = reset_data.password
+        user._hashed_password = hash_password(reset_data.password)
         await db.delete(token_record)
         await db.commit()
         return {"message": "Password reset successfully."}
